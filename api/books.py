@@ -26,9 +26,13 @@ async def get_all_books(
 
 
 @router.get("/{book_id}", response_model=BookResponse, status_code=200)
-async def get_book(book_id: uuid.UUID) -> BookResponse:
+async def get_book(
+    book_id: uuid.UUID,
+    status: Optional[BookStatus] = Query(None, description="Filter by status"),
+    author: Optional[str] = Query(None, description="Filter by author (case-insensitive)"),
+) -> BookResponse:
     service = get_book_service()
-    book = await service.get_book_by_id(book_id)
+    book = await service.get_book_by_id(book_id, status=status, author=author)
     if book is None:
         raise HTTPException(status_code=404, detail="Book not found")
     return book

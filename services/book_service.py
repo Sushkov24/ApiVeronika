@@ -30,8 +30,20 @@ class BookService:
 
         return books
 
-    async def get_book_by_id(self, book_id: uuid.UUID) -> Optional[Dict[str, Any]]:
-        return await self.repository.get_by_id(book_id)
+    async def get_book_by_id(
+        self,
+        book_id: uuid.UUID,
+        status: Optional[BookStatus] = None,
+        author: Optional[str] = None,
+    ) -> Optional[Dict[str, Any]]:
+        book = await self.repository.get_by_id(book_id)
+        if book is None:
+            return None
+        if status is not None and book["status"] != status.value:
+            return None
+        if author is not None and book["author"].lower() != author.lower():
+            return None
+        return book
 
     async def create_book(self, book_data: BookCreate) -> Dict[str, Any]:
         book: Dict[str, Any] = {

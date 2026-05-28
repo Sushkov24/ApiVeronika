@@ -155,6 +155,26 @@ class TestGetBookById:
         response = client.get("/books/not-a-uuid")
         assert response.status_code == 422
 
+    def test_filter_by_status_match(self):
+        created = client.post("/books/", json=make_payload(status="available")).json()
+        response = client.get(f"/books/{created['id']}?status=available")
+        assert response.status_code == 200
+
+    def test_filter_by_status_no_match_returns_404(self):
+        created = client.post("/books/", json=make_payload(status="available")).json()
+        response = client.get(f"/books/{created['id']}?status=issued")
+        assert response.status_code == 404
+
+    def test_filter_by_author_match(self):
+        created = client.post("/books/", json=make_payload(author="Shevchenko")).json()
+        response = client.get(f"/books/{created['id']}?author=shevchenko")
+        assert response.status_code == 200
+
+    def test_filter_by_author_no_match_returns_404(self):
+        created = client.post("/books/", json=make_payload(author="Shevchenko")).json()
+        response = client.get(f"/books/{created['id']}?author=Franko")
+        assert response.status_code == 404
+
 
 # ===========================================================================
 # POST /books/
