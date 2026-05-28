@@ -4,7 +4,7 @@ from typing import Literal, Optional
 from fastapi import APIRouter, Depends, HTTPException, Query
 from sqlalchemy.orm import Session
 
-from api.deps import get_current_user
+from api.deps import rate_limit_books
 from database.db import get_db
 from repository.book_repository import BookRepository
 from schemas.book import BookCreate, BookResponse, BookStatus, PaginatedBooks
@@ -13,7 +13,7 @@ from services.book_service import BookService
 router = APIRouter(
     prefix='/books',
     tags=['books'],
-    dependencies=[Depends(get_current_user)],
+    dependencies=[Depends(rate_limit_books)],
 )
 
 

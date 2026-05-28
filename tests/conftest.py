@@ -1,9 +1,12 @@
+from unittest.mock import MagicMock
+
 import pytest
 from fastapi.testclient import TestClient
 from sqlalchemy import create_engine
 from sqlalchemy.orm import sessionmaker
 from sqlalchemy.pool import StaticPool
 
+from cache.redis_client import get_redis_client
 from database.db import Base, get_db
 from main import create_app
 
@@ -25,8 +28,16 @@ def client():
         finally:
             db.close()
 
+    # No-op Redis mock: zcard always 0 → rate limiter never triggers in regular tests
+    mock_redis = MagicMock()
+    mock_redis.zcard.return_value = 0
+    mock_redis.zremrangebyscore.return_value = 0
+    mock_redis.zadd.return_value = 1
+    mock_redis.expire.return_value = True
+
     app = create_app()
     app.dependency_overrides[get_db] = override_get_db
+    app.dependency_overrides[get_redis_client] = lambda: mock_redis
 
     with TestClient(app) as c:
         yield c
