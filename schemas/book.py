@@ -1,6 +1,6 @@
-from enum import Enum
-from typing import Optional
 import uuid
+from enum import Enum
+from typing import List, Optional
 
 from pydantic import BaseModel, Field
 
@@ -25,3 +25,12 @@ class BookResponse(BaseModel):
     description: Optional[str]
     status: BookStatus
     year: int
+
+    model_config = {"from_attributes": True}
+
+
+class PaginatedBooks(BaseModel):
+    total: int
+    limit: int
+    offset: int
+    items: List[BookResponse]
