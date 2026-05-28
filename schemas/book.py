@@ -1,17 +1,35 @@
-from marshmallow import Schema, fields, validate
+from enum import Enum
+from typing import List, Optional
+
+from pydantic import BaseModel, Field
 
 
-class BookCreateSchema(Schema):
-    title = fields.Str(required=True, validate=validate.Length(min=1, max=255))
-    author = fields.Str(required=True, validate=validate.Length(min=1, max=255))
-    description = fields.Str(
-        load_default=None,
-        allow_none=True,
-        validate=validate.Length(max=1000),
-    )
-    status = fields.Str(
-        load_default='available',
-        validate=validate.OneOf(['available', 'issued']),
-    )
-    year = fields.Int(required=True, validate=validate.Range(min=1000, max=2100))
+class BookStatus(str, Enum):
+    available = 'available'
+    issued = 'issued'
 
+
+class BookCreate(BaseModel):
+    title: str = Field(min_length=1, max_length=255)
+    author: str = Field(min_length=1, max_length=255)
+    description: Optional[str] = Field(None, max_length=1000)
+    status: BookStatus = BookStatus.available
+    year: int = Field(ge=1000, le=2100)
+
+
+class BookResponse(BaseModel):
+    id: str
+    title: str
+    author: str
+    description: Optional[str]
+    status: BookStatus
+    year: int
+
+    model_config = {'from_attributes': True}
+
+
+class PaginatedBooks(BaseModel):
+    total: int
+    limit: int
+    offset: int
+    items: List[BookResponse]

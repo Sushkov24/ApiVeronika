@@ -1,39 +1,44 @@
-from database.db import db
+import uuid
+
+from sqlalchemy.orm import Session
+
 from models.book import Book
 
 
 class BookRepository:
+    def __init__(self, db: Session) -> None:
+        self.db = db
+
     def get_all(self, status=None, author=None, sort_by=None, limit=10, offset=0):
-        query = db.session.query(Book)
+        q = self.db.query(Book)
         if status:
-            query = query.filter(Book.status == status)
+            q = q.filter(Book.status == status)
         if author:
-            query = query.filter(Book.author.ilike(author))
-        total = query.count()
+            q = q.filter(Book.author.ilike(author))
+        total = q.count()
         if sort_by == 'title':
-            query = query.order_by(Book.title)
+            q = q.order_by(Book.title)
         elif sort_by == 'year':
-            query = query.order_by(Book.year)
-        items = query.offset(offset).limit(limit).all()
-        return total, items
+            q = q.order_by(Book.year)
+        return total, q.offset(offset).limit(limit).all()
 
-    def get_by_id(self, book_id, status=None, author=None):
-        query = db.session.query(Book).filter(Book.id == book_id)
+    def get_by_id(self, book_id: str, status=None, author=None):
+        q = self.db.query(Book).filter(Book.id == book_id)
         if status:
-            query = query.filter(Book.status == status)
+            q = q.filter(Book.status == status)
         if author:
-            query = query.filter(Book.author.ilike(author))
-        return query.first()
+            q = q.filter(Book.author.ilike(author))
+        return q.first()
 
-    def create(self, data):
-        book = Book(**data)
-        db.session.add(book)
-        db.session.commit()
-        db.session.refresh(book)
+    def create(self, data: dict) -> Book:
+        book = Book(id=str(uuid.uuid4()), **data)
+        self.db.add(book)
+        self.db.commit()
+        self.db.refresh(book)
         return book
 
-    def delete(self, book_id):
-        book = db.session.query(Book).filter(Book.id == book_id).first()
+    def delete(self, book_id: str) -> None:
+        book = self.db.query(Book).filter(Book.id == book_id).first()
         if book:
-            db.session.delete(book)
-            db.session.commit()
+            self.db.delete(book)
+            self.db.commit()

@@ -22,6 +22,7 @@ services:
       - "8000:8000"
     environment:
       DATABASE_URL: postgresql://lib_user:password@postgres_db:5432/library
+      SECRET_KEY: change-this-in-production
     depends_on:
       postgres_db:
         condition: service_healthy
