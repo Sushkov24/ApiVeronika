@@ -23,6 +23,15 @@ services:
       - "6379:6379"
     restart: always
 
+  prism:
+    image: stoplight/prism:4
+    command: mock /spec/openapi.yaml -h 0.0.0.0
+    volumes:
+      - ./openapi.yaml:/spec/openapi.yaml:ro
+    ports:
+      - "4010:4010"
+    restart: on-failure
+
   api:
     build: .
     ports:

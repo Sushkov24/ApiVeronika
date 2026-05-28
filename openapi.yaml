@@ -1,0 +1,440 @@
+openapi: 3.0.3
+info:
+  title: Library API
+  description: REST API for managing a library book collection with JWT auth and Redis rate limiting
+  version: 7.0.0
+servers:
+  - url: http://localhost:8000
+    description: Development server
+  - url: http://localhost:4010
+    description: Prism mock server
+
+components:
+  securitySchemes:
+    BearerAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+
+  schemas:
+    BookStatus:
+      type: string
+      enum: [available, issued]
+
+    BookCreate:
+      type: object
+      required: [title, author, year]
+      properties:
+        title:
+          type: string
+          minLength: 1
+          maxLength: 255
+        author:
+          type: string
+          minLength: 1
+          maxLength: 255
+        description:
+          type: string
+          maxLength: 1000
+          nullable: true
+        status:
+          $ref: '#/components/schemas/BookStatus'
+        year:
+          type: integer
+          minimum: 1000
+          maximum: 2100
+
+    BookResponse:
+      type: object
+      properties:
+        id:
+          type: string
+          format: uuid
+        title:
+          type: string
+        author:
+          type: string
+        description:
+          type: string
+          nullable: true
+        status:
+          $ref: '#/components/schemas/BookStatus'
+        year:
+          type: integer
+
+    PaginatedBooks:
+      type: object
+      properties:
+        total:
+          type: integer
+        limit:
+          type: integer
+        offset:
+          type: integer
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/BookResponse'
+
+    UserCredentials:
+      type: object
+      required: [username, password]
+      properties:
+        username:
+          type: string
+          minLength: 3
+        password:
+          type: string
+          minLength: 8
+
+    TokenResponse:
+      type: object
+      properties:
+        access_token:
+          type: string
+        refresh_token:
+          type: string
+        token_type:
+          type: string
+
+    RefreshRequest:
+      type: object
+      required: [refresh_token]
+      properties:
+        refresh_token:
+          type: string
+
+    ErrorDetail:
+      type: object
+      properties:
+        detail:
+          type: string
+
+paths:
+  /:
+    get:
+      summary: Health check
+      operationId: healthCheck
+      tags: [health]
+      responses:
+        '200':
+          description: Service is healthy
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  status:
+                    type: string
+              example:
+                status: ok
+        '429':
+          description: Too many requests
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorDetail'
+              example:
+                detail: Too many requests
+
+  /auth/register:
+    post:
+      summary: Register a new user
+      operationId: registerUser
+      tags: [auth]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/UserCredentials'
+            example:
+              username: newuser
+              password: password123
+      responses:
+        '201':
+          description: User created
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  username:
+                    type: string
+              example:
+                username: newuser
+        '409':
+          description: Username already taken
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorDetail'
+              example:
+                detail: Username already taken
+        '422':
+          description: Validation error
+
+  /auth/token:
+    post:
+      summary: Login and get JWT tokens
+      operationId: loginUser
+      tags: [auth]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/UserCredentials'
+            example:
+              username: newuser
+              password: password123
+      responses:
+        '200':
+          description: Tokens issued
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/TokenResponse'
+              example:
+                access_token: eyJhbGciOiJIUzI1NiJ9.access.mock
+                refresh_token: eyJhbGciOiJIUzI1NiJ9.refresh.mock
+                token_type: bearer
+        '401':
+          description: Invalid credentials
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorDetail'
+              example:
+                detail: Invalid credentials
+
+  /auth/token/refresh:
+    post:
+      summary: Refresh access token
+      operationId: refreshToken
+      tags: [auth]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/RefreshRequest'
+            example:
+              refresh_token: eyJhbGciOiJIUzI1NiJ9.refresh.mock
+      responses:
+        '200':
+          description: Tokens refreshed
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/TokenResponse'
+              example:
+                access_token: eyJhbGciOiJIUzI1NiJ9.new.access.mock
+                refresh_token: eyJhbGciOiJIUzI1NiJ9.new.refresh.mock
+                token_type: bearer
+        '401':
+          description: Invalid or expired refresh token
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorDetail'
+              example:
+                detail: Invalid or expired refresh token
+
+  /books/:
+    get:
+      summary: List books (paginated)
+      operationId: listBooks
+      tags: [books]
+      security:
+        - BearerAuth: []
+      parameters:
+        - name: limit
+          in: query
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 100
+            default: 10
+        - name: offset
+          in: query
+          schema:
+            type: integer
+            minimum: 0
+            default: 0
+        - name: status
+          in: query
+          schema:
+            $ref: '#/components/schemas/BookStatus'
+        - name: author
+          in: query
+          schema:
+            type: string
+        - name: sort_by
+          in: query
+          schema:
+            type: string
+            enum: [title, year, author]
+      responses:
+        '200':
+          description: Paginated list of books
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PaginatedBooks'
+              example:
+                total: 2
+                limit: 10
+                offset: 0
+                items:
+                  - id: 550e8400-e29b-41d4-a716-446655440000
+                    title: The Great Gatsby
+                    author: F. Scott Fitzgerald
+                    description: A novel set in the Jazz Age
+                    status: available
+                    year: 1925
+                  - id: 550e8400-e29b-41d4-a716-446655440001
+                    title: "1984"
+                    author: George Orwell
+                    description: Dystopian social science fiction
+                    status: issued
+                    year: 1949
+        '401':
+          description: Not authenticated
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorDetail'
+              example:
+                detail: Not authenticated
+        '429':
+          description: Too many requests
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorDetail'
+              example:
+                detail: Too many requests
+
+    post:
+      summary: Create a book
+      operationId: createBook
+      tags: [books]
+      security:
+        - BearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/BookCreate'
+            example:
+              title: The Great Gatsby
+              author: F. Scott Fitzgerald
+              description: A novel set in the Jazz Age
+              status: available
+              year: 1925
+      responses:
+        '201':
+          description: Book created
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/BookResponse'
+              example:
+                id: 550e8400-e29b-41d4-a716-446655440000
+                title: The Great Gatsby
+                author: F. Scott Fitzgerald
+                description: A novel set in the Jazz Age
+                status: available
+                year: 1925
+        '401':
+          description: Not authenticated
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorDetail'
+              example:
+                detail: Not authenticated
+        '422':
+          description: Validation error
+        '429':
+          description: Too many requests
+
+  /books/{id}:
+    parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+        example: 550e8400-e29b-41d4-a716-446655440000
+
+    get:
+      summary: Get book by ID
+      operationId: getBook
+      tags: [books]
+      security:
+        - BearerAuth: []
+      parameters:
+        - name: status
+          in: query
+          schema:
+            $ref: '#/components/schemas/BookStatus'
+        - name: author
+          in: query
+          schema:
+            type: string
+      responses:
+        '200':
+          description: Book found
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/BookResponse'
+              example:
+                id: 550e8400-e29b-41d4-a716-446655440000
+                title: The Great Gatsby
+                author: F. Scott Fitzgerald
+                description: A novel set in the Jazz Age
+                status: available
+                year: 1925
+        '401':
+          description: Not authenticated
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorDetail'
+              example:
+                detail: Not authenticated
+        '404':
+          description: Book not found
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorDetail'
+              example:
+                detail: Book not found
+        '429':
+          description: Too many requests
+
+    delete:
+      summary: Delete a book
+      operationId: deleteBook
+      tags: [books]
+      security:
+        - BearerAuth: []
+      responses:
+        '204':
+          description: Deleted (or did not exist)
+        '401':
+          description: Not authenticated
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorDetail'
+              example:
+                detail: Not authenticated
+        '429':
+          description: Too many requests
