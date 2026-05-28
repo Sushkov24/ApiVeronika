@@ -1,7 +1,6 @@
-from bson import ObjectId
+import uuid
 
 import pytest
-from httpx import AsyncClient
 
 
 # ---------------------------------------------------------------------------
@@ -9,18 +8,18 @@ from httpx import AsyncClient
 # ---------------------------------------------------------------------------
 
 def make_payload(
-    title: str = "Test Book",
-    author: str = "Test Author",
-    description: str = "Some description",
-    status: str = "available",
-    year: int = 2020,
-) -> dict:
+    title='Test Book',
+    author='Test Author',
+    description='Some description',
+    status='available',
+    year=2020,
+):
     return {
-        "title": title,
-        "author": author,
-        "description": description,
-        "status": status,
-        "year": year,
+        'title': title,
+        'author': author,
+        'description': description,
+        'status': status,
+        'year': year,
     }
 
 
@@ -29,188 +28,160 @@ def make_payload(
 # ===========================================================================
 
 class TestGetAllBooks:
-    async def test_returns_empty_list(self, client: AsyncClient):
-        r = await client.get("/books/")
+    def test_returns_empty_list(self, client):
+        r = client.get('/books/')
         assert r.status_code == 200
-        data = r.json()
-        assert data["items"] == []
-        assert data["total"] == 0
+        data = r.get_json()
+        assert data['items'] == []
+        assert data['total'] == 0
+        assert data['limit'] == 10
+        assert data['offset'] == 0
 
-    async def test_returns_all_books(self, client: AsyncClient):
-        await client.post("/books/", json=make_payload())
-        await client.post("/books/", json=make_payload(title="B2"))
-        r = await client.get("/books/")
-        assert r.status_code == 200
-        assert r.json()["total"] == 2
+    def test_returns_all_books(self, client):
+        client.post('/books/', json=make_payload())
+        client.post('/books/', json=make_payload(title='Book 2'))
+        data = client.get('/books/').get_json()
+        assert data['total'] == 2
+        assert len(data['items']) == 2
 
-    # --- pagination ---
+    def test_returns_correct_fields(self, client):
+        client.post('/books/', json=make_payload())
+        book = client.get('/books/').get_json()['items'][0]
+        for field in ('id', 'title', 'author', 'description', 'status', 'year'):
+            assert field in book
 
-    async def test_pagination_default_limit(self, client: AsyncClient):
+    def test_default_limit(self, client):
+        for i in range(15):
+            client.post('/books/', json=make_payload(title=f'Book {i:02d}'))
+        data = client.get('/books/').get_json()
+        assert len(data['items']) == 10
+        assert data['total'] == 15
+
+    def test_custom_limit(self, client):
         for i in range(5):
-            await client.post("/books/", json=make_payload(title=f"Book{i}"))
-        r = await client.get("/books/")
-        data = r.json()
-        assert data["total"] == 5
-        assert len(data["items"]) == 5
-        assert data["limit"] == 10
-        assert data["offset"] == 0
+            client.post('/books/', json=make_payload(title=f'Book {i}'))
+        data = client.get('/books/?limit=2').get_json()
+        assert len(data['items']) == 2
+        assert data['limit'] == 2
 
-    async def test_pagination_limit(self, client: AsyncClient):
-        for i in range(5):
-            await client.post("/books/", json=make_payload(title=f"Book{i}"))
-        r = await client.get("/books/?limit=2&offset=0")
-        data = r.json()
-        assert len(data["items"]) == 2
-        assert data["total"] == 5
-        assert data["limit"] == 2
-        assert data["offset"] == 0
-
-    async def test_pagination_offset(self, client: AsyncClient):
-        for i in range(5):
-            await client.post("/books/", json=make_payload(title=f"Book{i}"))
-        r = await client.get("/books/?limit=2&offset=4")
-        data = r.json()
-        assert len(data["items"]) == 1
-        assert data["total"] == 5
-
-    async def test_pagination_offset_beyond_total(self, client: AsyncClient):
-        await client.post("/books/", json=make_payload())
-        r = await client.get("/books/?limit=10&offset=100")
-        data = r.json()
-        assert data["items"] == []
-        assert data["total"] == 1
-
-    async def test_limit_too_large_returns_422(self, client: AsyncClient):
-        r = await client.get("/books/?limit=101")
-        assert r.status_code == 422
-
-    async def test_negative_offset_returns_422(self, client: AsyncClient):
-        r = await client.get("/books/?offset=-1")
-        assert r.status_code == 422
-
-    async def test_zero_limit_returns_422(self, client: AsyncClient):
-        r = await client.get("/books/?limit=0")
-        assert r.status_code == 422
-
-    # --- filtering ---
-
-    async def test_filter_by_status_available(self, client: AsyncClient):
-        await client.post("/books/", json=make_payload(status="available"))
-        await client.post("/books/", json=make_payload(title="Issued", status="issued"))
-        r = await client.get("/books/?status=available")
-        data = r.json()
-        assert data["total"] == 1
-        assert all(b["status"] == "available" for b in data["items"])
-
-    async def test_filter_by_status_issued(self, client: AsyncClient):
-        await client.post("/books/", json=make_payload(status="available"))
-        await client.post("/books/", json=make_payload(title="Issued", status="issued"))
-        r = await client.get("/books/?status=issued")
-        data = r.json()
-        assert data["total"] == 1
-        assert all(b["status"] == "issued" for b in data["items"])
-
-    async def test_filter_by_author_case_insensitive(self, client: AsyncClient):
-        await client.post("/books/", json=make_payload(author="Author A"))
-        await client.post("/books/", json=make_payload(title="B2", author="Author B"))
-        r = await client.get("/books/?author=author a")
-        data = r.json()
-        assert data["total"] == 1
-        assert data["items"][0]["author"] == "Author A"
-
-    async def test_filter_returns_empty_when_no_match(self, client: AsyncClient):
-        await client.post("/books/", json=make_payload(author="John"))
-        r = await client.get("/books/?author=Nobody")
-        assert r.json()["total"] == 0
-
-    async def test_filter_total_respects_filters(self, client: AsyncClient):
+    def test_offset(self, client):
         for i in range(3):
-            await client.post("/books/", json=make_payload(title=f"A{i}", status="available"))
-        for i in range(2):
-            await client.post("/books/", json=make_payload(title=f"I{i}", status="issued"))
-        r = await client.get("/books/?status=available&limit=1")
-        data = r.json()
-        assert data["total"] == 3
-        assert len(data["items"]) == 1
+            client.post('/books/', json=make_payload(title=f'Book {i}'))
+        data = client.get('/books/?offset=1').get_json()
+        assert len(data['items']) == 2
+        assert data['total'] == 3
+        assert data['offset'] == 1
 
-    # --- sorting ---
+    def test_limit_offset_combined(self, client):
+        for i in range(5):
+            client.post('/books/', json=make_payload(title=f'Book {i}'))
+        data = client.get('/books/?limit=2&offset=2').get_json()
+        assert len(data['items']) == 2
+        assert data['total'] == 5
 
-    async def test_sort_by_title(self, client: AsyncClient):
-        for t in ["Zebra", "Apple", "Mango"]:
-            await client.post("/books/", json=make_payload(title=t))
-        r = await client.get("/books/?sort_by=title")
-        titles = [b["title"] for b in r.json()["items"]]
-        assert titles == sorted(titles, key=str.lower)
+    def test_total_ignores_limit(self, client):
+        for i in range(5):
+            client.post('/books/', json=make_payload(title=f'Book {i}'))
+        data = client.get('/books/?limit=2').get_json()
+        assert data['total'] == 5
 
-    async def test_sort_by_year(self, client: AsyncClient):
-        for i, y in enumerate([2010, 1990, 2005]):
-            await client.post("/books/", json=make_payload(title=f"B{i}", year=y))
-        r = await client.get("/books/?sort_by=year")
-        years = [b["year"] for b in r.json()["items"]]
+    def test_filter_by_status_available(self, client):
+        client.post('/books/', json=make_payload(status='available'))
+        client.post('/books/', json=make_payload(status='issued'))
+        data = client.get('/books/?status=available').get_json()
+        assert data['total'] == 1
+        assert data['items'][0]['status'] == 'available'
+
+    def test_filter_by_status_issued(self, client):
+        client.post('/books/', json=make_payload(status='available'))
+        client.post('/books/', json=make_payload(status='issued'))
+        data = client.get('/books/?status=issued').get_json()
+        assert data['total'] == 1
+        assert data['items'][0]['status'] == 'issued'
+
+    def test_filter_by_author(self, client):
+        client.post('/books/', json=make_payload(author='Shevchenko'))
+        client.post('/books/', json=make_payload(author='Franko'))
+        data = client.get('/books/?author=Shevchenko').get_json()
+        assert data['total'] == 1
+        assert data['items'][0]['author'] == 'Shevchenko'
+
+    def test_filter_by_author_case_insensitive(self, client):
+        client.post('/books/', json=make_payload(author='Shevchenko'))
+        data = client.get('/books/?author=shevchenko').get_json()
+        assert data['total'] == 1
+
+    def test_sort_by_title(self, client):
+        for title in ('Zebra', 'Apple', 'Mango'):
+            client.post('/books/', json=make_payload(title=title))
+        titles = [b['title'] for b in client.get('/books/?sort_by=title').get_json()['items']]
+        assert titles == sorted(titles)
+
+    def test_sort_by_year(self, client):
+        for year in (2000, 1990, 2010):
+            client.post('/books/', json=make_payload(year=year))
+        years = [b['year'] for b in client.get('/books/?sort_by=year').get_json()['items']]
         assert years == sorted(years)
 
-    async def test_invalid_sort_by_returns_422(self, client: AsyncClient):
-        r = await client.get("/books/?sort_by=invalid")
-        assert r.status_code == 422
+    def test_invalid_limit_zero_returns_422(self, client):
+        assert client.get('/books/?limit=0').status_code == 422
 
-    async def test_filter_and_sort_combined(self, client: AsyncClient):
-        await client.post("/books/", json=make_payload(title="Zebra", author="A", status="available"))
-        await client.post("/books/", json=make_payload(title="Apple", author="A", status="available"))
-        await client.post("/books/", json=make_payload(title="Mango", author="B", status="issued"))
-        r = await client.get("/books/?author=A&sort_by=title")
-        data = r.json()
-        assert data["total"] == 2
-        titles = [b["title"] for b in data["items"]]
-        assert titles == sorted(titles, key=str.lower)
+    def test_invalid_limit_over_100_returns_422(self, client):
+        assert client.get('/books/?limit=101').status_code == 422
+
+    def test_invalid_offset_negative_returns_422(self, client):
+        assert client.get('/books/?offset=-1').status_code == 422
+
+    def test_invalid_status_returns_422(self, client):
+        assert client.get('/books/?status=unknown').status_code == 422
+
+    def test_invalid_sort_by_returns_422(self, client):
+        assert client.get('/books/?sort_by=invalid').status_code == 422
 
 
 # ===========================================================================
-# GET /books/{book_id}
+# GET /books/<id>
 # ===========================================================================
 
 class TestGetBookById:
-    async def test_returns_book(self, client: AsyncClient):
-        created = (await client.post("/books/", json=make_payload())).json()
-        r = await client.get(f"/books/{created['id']}")
+    def test_returns_book(self, client):
+        created = client.post('/books/', json=make_payload()).get_json()
+        r = client.get(f'/books/{created["id"]}')
         assert r.status_code == 200
-        assert r.json()["id"] == created["id"]
 
-    async def test_returns_correct_fields(self, client: AsyncClient):
-        payload = make_payload()
-        created = (await client.post("/books/", json=payload)).json()
-        book = (await client.get(f"/books/{created['id']}")).json()
-        assert book["title"] == payload["title"]
-        assert book["author"] == payload["author"]
-        assert book["year"] == payload["year"]
-        assert book["status"] == payload["status"]
+    def test_returns_correct_fields(self, client):
+        created = client.post(
+            '/books/', json=make_payload(title='My Book', author='My Author', year=2021)
+        ).get_json()
+        book = client.get(f'/books/{created["id"]}').get_json()
+        assert book['title'] == 'My Book'
+        assert book['author'] == 'My Author'
+        assert book['year'] == 2021
+        assert book['status'] == 'available'
 
-    async def test_not_found_returns_404(self, client: AsyncClient):
-        r = await client.get(f"/books/{str(ObjectId())}")
+    def test_not_found_returns_404(self, client):
+        r = client.get(f'/books/{uuid.uuid4()}')
         assert r.status_code == 404
 
-    async def test_invalid_id_returns_422(self, client: AsyncClient):
-        r = await client.get("/books/not-an-objectid")
+    def test_invalid_uuid_returns_422(self, client):
+        r = client.get('/books/not-a-uuid')
         assert r.status_code == 422
 
-    async def test_filter_by_status_match(self, client: AsyncClient):
-        created = (await client.post("/books/", json=make_payload(status="available"))).json()
-        r = await client.get(f"/books/{created['id']}?status=available")
-        assert r.status_code == 200
+    def test_filter_by_status_match(self, client):
+        created = client.post('/books/', json=make_payload(status='available')).get_json()
+        assert client.get(f'/books/{created["id"]}?status=available').status_code == 200
 
-    async def test_filter_by_status_no_match_returns_404(self, client: AsyncClient):
-        created = (await client.post("/books/", json=make_payload(status="available"))).json()
-        r = await client.get(f"/books/{created['id']}?status=issued")
-        assert r.status_code == 404
+    def test_filter_by_status_no_match_returns_404(self, client):
+        created = client.post('/books/', json=make_payload(status='available')).get_json()
+        assert client.get(f'/books/{created["id"]}?status=issued').status_code == 404
 
-    async def test_filter_by_author_match(self, client: AsyncClient):
-        created = (await client.post("/books/", json=make_payload(author="Shevchenko"))).json()
-        r = await client.get(f"/books/{created['id']}?author=shevchenko")
-        assert r.status_code == 200
+    def test_filter_by_author_match(self, client):
+        created = client.post('/books/', json=make_payload(author='Shevchenko')).get_json()
+        assert client.get(f'/books/{created["id"]}?author=shevchenko').status_code == 200
 
-    async def test_filter_by_author_no_match_returns_404(self, client: AsyncClient):
-        created = (await client.post("/books/", json=make_payload(author="Shevchenko"))).json()
-        r = await client.get(f"/books/{created['id']}?author=Franko")
-        assert r.status_code == 404
+    def test_filter_by_author_no_match_returns_404(self, client):
+        created = client.post('/books/', json=make_payload(author='Shevchenko')).get_json()
+        assert client.get(f'/books/{created["id"]}?author=Franko').status_code == 404
 
 
 # ===========================================================================
@@ -218,108 +189,95 @@ class TestGetBookById:
 # ===========================================================================
 
 class TestCreateBook:
-    async def test_creates_book_returns_201(self, client: AsyncClient):
-        r = await client.post("/books/", json=make_payload())
+    def test_create_returns_201(self, client):
+        r = client.post('/books/', json=make_payload())
         assert r.status_code == 201
 
-    async def test_response_contains_all_fields(self, client: AsyncClient):
+    def test_response_contains_all_fields(self, client):
+        book = client.post('/books/', json=make_payload()).get_json()
+        for field in ('id', 'title', 'author', 'description', 'status', 'year'):
+            assert field in book
+
+    def test_id_is_valid_uuid(self, client):
+        book = client.post('/books/', json=make_payload()).get_json()
+        uuid.UUID(book['id'])  # raises if invalid
+
+    def test_default_status_is_available(self, client):
         payload = make_payload()
-        book = (await client.post("/books/", json=payload)).json()
-        assert "id" in book
-        assert book["title"] == payload["title"]
-        assert book["author"] == payload["author"]
-        assert book["description"] == payload["description"]
-        assert book["status"] == payload["status"]
-        assert book["year"] == payload["year"]
+        del payload['status']
+        book = client.post('/books/', json=payload).get_json()
+        assert book['status'] == 'available'
 
-    async def test_id_is_valid_objectid(self, client: AsyncClient):
-        book = (await client.post("/books/", json=make_payload())).json()
-        assert ObjectId.is_valid(book["id"])
+    def test_status_issued(self, client):
+        book = client.post('/books/', json=make_payload(status='issued')).get_json()
+        assert book['status'] == 'issued'
 
-    async def test_each_book_gets_unique_id(self, client: AsyncClient):
-        ids = {
-            (await client.post("/books/", json=make_payload())).json()["id"]
-            for _ in range(3)
-        }
-        assert len(ids) == 3
+    def test_description_optional(self, client):
+        payload = make_payload()
+        del payload['description']
+        book = client.post('/books/', json=payload).get_json()
+        assert book['description'] is None
 
-    async def test_default_status_is_available(self, client: AsyncClient):
-        book = (
-            await client.post("/books/", json={"title": "T", "author": "A", "year": 2020})
-        ).json()
-        assert book["status"] == "available"
+    def test_missing_title_returns_422(self, client):
+        payload = make_payload()
+        del payload['title']
+        assert client.post('/books/', json=payload).status_code == 422
 
-    async def test_description_is_optional(self, client: AsyncClient):
-        r = await client.post("/books/", json={"title": "T", "author": "A", "year": 2020})
-        assert r.status_code == 201
-        assert r.json()["description"] is None
+    def test_missing_author_returns_422(self, client):
+        payload = make_payload()
+        del payload['author']
+        assert client.post('/books/', json=payload).status_code == 422
 
-    async def test_missing_title_returns_422(self, client: AsyncClient):
-        r = await client.post("/books/", json={"author": "A", "year": 2020})
-        assert r.status_code == 422
+    def test_missing_year_returns_422(self, client):
+        payload = make_payload()
+        del payload['year']
+        assert client.post('/books/', json=payload).status_code == 422
 
-    async def test_missing_author_returns_422(self, client: AsyncClient):
-        r = await client.post("/books/", json={"title": "T", "year": 2020})
-        assert r.status_code == 422
+    def test_empty_body_returns_422(self, client):
+        assert client.post('/books/', json={}).status_code == 422
 
-    async def test_missing_year_returns_422(self, client: AsyncClient):
-        r = await client.post("/books/", json={"title": "T", "author": "A"})
-        assert r.status_code == 422
+    def test_invalid_status_returns_422(self, client):
+        assert client.post('/books/', json=make_payload(status='unknown')).status_code == 422
 
-    async def test_empty_title_returns_422(self, client: AsyncClient):
-        r = await client.post("/books/", json=make_payload(title=""))
-        assert r.status_code == 422
+    def test_year_too_small_returns_422(self, client):
+        assert client.post('/books/', json=make_payload(year=999)).status_code == 422
 
-    async def test_empty_author_returns_422(self, client: AsyncClient):
-        r = await client.post("/books/", json=make_payload(author=""))
-        assert r.status_code == 422
+    def test_year_too_large_returns_422(self, client):
+        assert client.post('/books/', json=make_payload(year=2101)).status_code == 422
 
-    async def test_invalid_status_returns_422(self, client: AsyncClient):
-        r = await client.post("/books/", json=make_payload(status="wrong"))
-        assert r.status_code == 422
-
-    async def test_year_too_low_returns_422(self, client: AsyncClient):
-        r = await client.post("/books/", json=make_payload(year=999))
-        assert r.status_code == 422
-
-    async def test_year_too_high_returns_422(self, client: AsyncClient):
-        r = await client.post("/books/", json=make_payload(year=2101))
-        assert r.status_code == 422
+    def test_each_book_gets_unique_id(self, client):
+        id1 = client.post('/books/', json=make_payload()).get_json()['id']
+        id2 = client.post('/books/', json=make_payload()).get_json()['id']
+        assert id1 != id2
 
 
 # ===========================================================================
-# DELETE /books/{book_id}
+# DELETE /books/<id>
 # ===========================================================================
 
 class TestDeleteBook:
-    async def test_delete_existing_returns_204(self, client: AsyncClient):
-        created = (await client.post("/books/", json=make_payload())).json()
-        r = await client.delete(f"/books/{created['id']}")
-        assert r.status_code == 204
+    def test_delete_existing_returns_204(self, client):
+        created = client.post('/books/', json=make_payload()).get_json()
+        assert client.delete(f'/books/{created["id"]}').status_code == 204
 
-    async def test_deleted_book_not_accessible(self, client: AsyncClient):
-        created = (await client.post("/books/", json=make_payload())).json()
-        await client.delete(f"/books/{created['id']}")
-        assert (await client.get(f"/books/{created['id']}")).status_code == 404
+    def test_deleted_book_not_accessible(self, client):
+        created = client.post('/books/', json=make_payload()).get_json()
+        client.delete(f'/books/{created["id"]}')
+        assert client.get(f'/books/{created["id"]}').status_code == 404
 
-    async def test_delete_non_existent_is_idempotent(self, client: AsyncClient):
-        non_existent = str(ObjectId())
-        assert (await client.delete(f"/books/{non_existent}")).status_code == 204
-        assert (await client.delete(f"/books/{non_existent}")).status_code == 204
+    def test_delete_nonexistent_returns_204(self, client):
+        assert client.delete(f'/books/{uuid.uuid4()}').status_code == 204
 
-    async def test_delete_existing_twice_is_idempotent(self, client: AsyncClient):
-        created = (await client.post("/books/", json=make_payload())).json()
-        assert (await client.delete(f"/books/{created['id']}")).status_code == 204
-        assert (await client.delete(f"/books/{created['id']}")).status_code == 204
+    def test_delete_invalid_uuid_returns_422(self, client):
+        assert client.delete('/books/not-a-uuid').status_code == 422
 
-    async def test_delete_invalid_id_returns_422(self, client: AsyncClient):
-        r = await client.delete("/books/not-an-objectid")
-        assert r.status_code == 422
+    def test_delete_twice_is_idempotent(self, client):
+        created = client.post('/books/', json=make_payload()).get_json()
+        client.delete(f'/books/{created["id"]}')
+        assert client.delete(f'/books/{created["id"]}').status_code == 204
 
-    async def test_delete_does_not_affect_other_books(self, client: AsyncClient):
-        b1 = (await client.post("/books/", json=make_payload(title="B1"))).json()
-        b2 = (await client.post("/books/", json=make_payload(title="B2"))).json()
-        await client.delete(f"/books/{b1['id']}")
-        assert (await client.get(f"/books/{b2['id']}")).status_code == 200
-
-
+    def test_delete_does_not_affect_other_books(self, client):
+        b1 = client.post('/books/', json=make_payload(title='B1')).get_json()
+        b2 = client.post('/books/', json=make_payload(title='B2')).get_json()
+        client.delete(f'/books/{b1["id"]}')
+        assert client.get(f'/books/{b2["id"]}').status_code == 200

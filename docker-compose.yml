@@ -1,17 +1,17 @@
 services:
-  mongo_db:
-    image: mongo:latest
+  postgres_db:
+    image: postgres:16-alpine
     restart: always
     environment:
-      MONGO_INITDB_ROOT_USERNAME: mongo_admin
-      MONGO_INITDB_ROOT_PASSWORD: password
-      MONGO_INITDB_DATABASE: books
+      POSTGRES_USER: lib_user
+      POSTGRES_PASSWORD: password
+      POSTGRES_DB: library
     volumes:
-      - mongo_data:/var/lib/mongo/data
+      - postgres_data:/var/lib/postgresql/data
     ports:
-      - "27017:27017"
+      - "5432:5432"
     healthcheck:
-      test: ["CMD", "mongosh", "--eval", "db.adminCommand('ping')"]
+      test: ["CMD-SHELL", "pg_isready -U lib_user -d library"]
       interval: 5s
       timeout: 5s
       retries: 5
@@ -21,13 +21,11 @@ services:
     ports:
       - "8000:8000"
     environment:
-      MONGO_URL: mongodb://mongo_admin:password@mongo_db:27017
-      MONGO_DB: books
+      DATABASE_URL: postgresql://lib_user:password@postgres_db:5432/library
     depends_on:
-      mongo_db:
+      postgres_db:
         condition: service_healthy
     restart: on-failure
 
 volumes:
-  mongo_data:
-
+  postgres_data:
