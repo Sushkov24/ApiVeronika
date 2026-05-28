@@ -1,8 +1,12 @@
+import os
 import time
 import uuid
 
 import redis
 from fastapi import HTTPException
+
+# Set DISABLE_RATE_LIMIT=1 to bypass all checks (e.g. for load testing)
+_DISABLED = os.getenv('DISABLE_RATE_LIMIT', '').lower() in ('1', 'true', 'yes')
 
 # (requests, window_seconds)
 RATE_LIMITS = {
@@ -16,6 +20,8 @@ class RateLimiter:
         self.redis = redis_client
 
     def check(self, identity: str, is_authenticated: bool) -> None:
+        if _DISABLED:
+            return
         limit_type = 'authenticated' if is_authenticated else 'anonymous'
         limit, period = RATE_LIMITS[limit_type]
         key = f'rate_limit:{identity}'
