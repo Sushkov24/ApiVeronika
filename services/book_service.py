@@ -1,9 +1,7 @@
-import uuid
-from typing import List, Optional
+from typing import List, Optional, Tuple
 
-from models.book import BookModel
 from repository.book_repository import BookRepository
-from schemas.book import BookCreate, BookStatus
+from schemas.book import BookCreate, BookResponse, BookStatus
 
 
 class BookService:
@@ -14,27 +12,29 @@ class BookService:
         self,
         status: Optional[BookStatus] = None,
         author: Optional[str] = None,
-        cursor: Optional[str] = None,
+        sort_by: Optional[str] = None,
         limit: int = 10,
-    ) -> List[BookModel]:
+        offset: int = 0,
+    ) -> Tuple[int, List[BookResponse]]:
         return await self.repository.get_all(
             status=status,
             author=author,
-            cursor=cursor,
+            sort_by=sort_by,
             limit=limit,
+            offset=offset,
         )
 
     async def get_book_by_id(
         self,
-        book_id: uuid.UUID,
+        book_id: str,
         status: Optional[BookStatus] = None,
         author: Optional[str] = None,
-    ) -> Optional[BookModel]:
+    ) -> Optional[BookResponse]:
         return await self.repository.get_by_id(book_id, status=status, author=author)
 
-    async def create_book(self, book_data: BookCreate) -> BookModel:
+    async def create_book(self, book_data: BookCreate) -> BookResponse:
         return await self.repository.create(book_data)
 
-    async def delete_book(self, book_id: uuid.UUID) -> None:
-        # Idempotent — no error if book does not exist
+    async def delete_book(self, book_id: str) -> None:
         await self.repository.delete(book_id)
+

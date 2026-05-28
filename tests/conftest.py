@@ -1,46 +1,33 @@
 import os
 
-# Must be set BEFORE any app-level imports that read DATABASE_URL or TESTING
-os.environ["DATABASE_URL"] = "sqlite+aiosqlite:///:memory:"
+# Must be set BEFORE any app-level imports
 os.environ["TESTING"] = "1"
 
 import pytest_asyncio
 from httpx import ASGITransport, AsyncClient
-from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
-from sqlalchemy.pool import StaticPool
-
-from models.book import Base
+from mongomock_motor import AsyncMongoMockClient
 
 
 @pytest_asyncio.fixture
-async def db_session() -> AsyncSession:
-    """Fresh in-memory SQLite database per test."""
-    engine = create_async_engine(
-        "sqlite+aiosqlite:///:memory:",
-        connect_args={"check_same_thread": False},
-        poolclass=StaticPool,
-    )
-    async with engine.begin() as conn:
-        await conn.run_sync(Base.metadata.create_all)
-
-    session_factory = async_sessionmaker(engine, expire_on_commit=False)
-    async with session_factory() as session:
-        yield session
-
-    await engine.dispose()
+async def mock_collection():
+    """Fresh in-memory MongoDB collection per test."""
+    mock_client = AsyncMongoMockClient()
+    collection = mock_client["test"]["books"]
+    yield collection
 
 
 @pytest_asyncio.fixture
-async def client(db_session: AsyncSession):
-    from database.db import get_db
+async def client(mock_collection):
+    from database.db import get_collection
     from main import app
 
-    async def override_get_db():
-        yield db_session
+    async def override_get_collection():
+        return mock_collection
 
-    app.dependency_overrides[get_db] = override_get_db
+    app.dependency_overrides[get_collection] = override_get_collection
     async with AsyncClient(
         transport=ASGITransport(app=app), base_url="http://test"
     ) as ac:
         yield ac
     app.dependency_overrides.clear()
+

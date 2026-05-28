@@ -8,14 +8,10 @@ from api.books import router as books_router
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
+    yield
     if os.getenv("TESTING") != "1":
-        from database.db import engine, init_db
-
-        await init_db()
-        yield
-        await engine.dispose()
-    else:
-        yield
+        from database.db import client
+        client.close()
 
 
 app = FastAPI(

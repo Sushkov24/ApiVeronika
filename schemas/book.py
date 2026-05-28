@@ -1,9 +1,31 @@
-import uuid
+import re
 from enum import Enum
-from typing import List, Optional
+from typing import Any, List, Optional
 
-from pydantic import BaseModel, Field
+from bson import ObjectId
+from pydantic import BaseModel, Field, GetCoreSchemaHandler
+from pydantic_core import core_schema
 
+
+class PyObjectId(str):
+    """Pydantic v2-compatible MongoDB ObjectId (serializes to string)."""
+
+    @classmethod
+    def __get_pydantic_core_schema__(
+        cls, source_type: Any, handler: GetCoreSchemaHandler
+    ) -> core_schema.CoreSchema:
+        return core_schema.no_info_plain_validator_function(
+            cls._validate,
+            serialization=core_schema.plain_serializer_function_ser_schema(str),
+        )
+
+    @classmethod
+    def _validate(cls, v: Any) -> "PyObjectId":
+        if isinstance(v, ObjectId):
+            return cls(str(v))
+        if isinstance(v, str) and ObjectId.is_valid(v):
+            return cls(v)
+        raise ValueError(f"Invalid ObjectId: {v!r}")
 
 
 class BookStatus(str, Enum):
@@ -20,17 +42,19 @@ class BookCreate(BaseModel):
 
 
 class BookResponse(BaseModel):
-    id: uuid.UUID
+    id: PyObjectId = Field(validation_alias="_id")
     title: str
     author: str
     description: Optional[str]
     status: BookStatus
     year: int
 
-    model_config = {"from_attributes": True}
+    model_config = {"populate_by_name": True}
 
 
-class CursorPage(BaseModel):
-    items: List[BookResponse]
-    next_cursor: Optional[str]
+class PaginatedBooks(BaseModel):
+    total: int
     limit: int
+    offset: int
+    items: List[BookResponse]
+

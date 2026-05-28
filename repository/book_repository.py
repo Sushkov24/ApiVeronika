@@ -1,71 +1,70 @@
-import uuid
-from typing import List, Optional
+import re
+from typing import List, Optional, Tuple
 
-from sqlalchemy import delete, func, select
-from sqlalchemy.ext.asyncio import AsyncSession
+from bson import ObjectId
+from motor.motor_asyncio import AsyncIOMotorCollection
 
-from models.book import BookModel
-from schemas.book import BookCreate, BookStatus
+from schemas.book import BookCreate, BookResponse, BookStatus
 
 
 class BookRepository:
-    def __init__(self, session: AsyncSession) -> None:
-        self.session = session
+    def __init__(self, collection: AsyncIOMotorCollection) -> None:
+        self.collection = collection
 
     async def get_all(
         self,
         status: Optional[BookStatus] = None,
         author: Optional[str] = None,
-        cursor: Optional[str] = None,
+        sort_by: Optional[str] = None,
         limit: int = 10,
-    ) -> List[BookModel]:
-        query = select(BookModel)
+        offset: int = 0,
+    ) -> Tuple[int, List[BookResponse]]:
+        query: dict = {}
 
         if status is not None:
-            query = query.where(BookModel.status == status.value)
+            query["status"] = status.value
 
         if author is not None:
-            query = query.where(func.lower(BookModel.author) == author.lower())
+            query["author"] = {"$regex": f"^{re.escape(author)}$", "$options": "i"}
 
-        if cursor is not None:
-            cursor_uuid = uuid.UUID(cursor)
-            query = query.where(BookModel.id > cursor_uuid)
+        total: int = await self.collection.count_documents(query)
 
-        result = await self.session.execute(query.order_by(BookModel.id).limit(limit))
-        return list(result.scalars().all())
+        cursor = self.collection.find(query)  # sync — returns cursor
+        if sort_by == "title":
+            cursor = cursor.sort("title", 1)
+        elif sort_by == "year":
+            cursor = cursor.sort("year", 1)
+        cursor = cursor.skip(offset).limit(limit)
+        docs = await cursor.to_list(length=limit)
+
+        return total, [BookResponse.model_validate(doc) for doc in docs]
 
     async def get_by_id(
         self,
-        book_id: uuid.UUID,
+        book_id: str,
         status: Optional[BookStatus] = None,
         author: Optional[str] = None,
-    ) -> Optional[BookModel]:
-        query = select(BookModel).where(BookModel.id == book_id)
+    ) -> Optional[BookResponse]:
+        query: dict = {"_id": ObjectId(book_id)}
 
         if status is not None:
-            query = query.where(BookModel.status == status.value)
+            query["status"] = status.value
 
         if author is not None:
-            query = query.where(func.lower(BookModel.author) == author.lower())
+            query["author"] = {"$regex": f"^{re.escape(author)}$", "$options": "i"}
 
-        result = await self.session.execute(query)
-        return result.scalar_one_or_none()
+        doc = await self.collection.find_one(query)
+        if doc is None:
+            return None
+        return BookResponse.model_validate(doc)
 
-    async def create(self, book_data: BookCreate) -> BookModel:
-        book = BookModel(
-            id=uuid.uuid4(),
-            title=book_data.title,
-            author=book_data.author,
-            description=book_data.description,
-            status=book_data.status.value,
-            year=book_data.year,
-        )
-        self.session.add(book)
-        await self.session.commit()
-        await self.session.refresh(book)
-        return book
+    async def create(self, book_data: BookCreate) -> BookResponse:
+        doc = book_data.model_dump(mode="json")
+        result = await self.collection.insert_one(doc)
+        doc["_id"] = result.inserted_id
+        return BookResponse.model_validate(doc)
 
-    async def delete(self, book_id: uuid.UUID) -> None:
-        stmt = delete(BookModel).where(BookModel.id == book_id)
-        await self.session.execute(stmt)
-        await self.session.commit()
+    async def delete(self, book_id: str) -> None:
+        response = await self.collection.delete_one({"_id": ObjectId(book_id)})
+        _ = response.deleted_count  # idempotent — no error if not found
+
