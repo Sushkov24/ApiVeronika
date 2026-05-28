@@ -1,5 +1,5 @@
 import uuid
-from typing import List, Optional, Tuple
+from typing import List, Optional
 
 from models.book import BookModel
 from repository.book_repository import BookRepository
@@ -14,16 +14,14 @@ class BookService:
         self,
         status: Optional[BookStatus] = None,
         author: Optional[str] = None,
-        sort_by: Optional[str] = None,
+        cursor: Optional[str] = None,
         limit: int = 10,
-        offset: int = 0,
-    ) -> Tuple[int, List[BookModel]]:
+    ) -> List[BookModel]:
         return await self.repository.get_all(
             status=status,
             author=author,
-            sort_by=sort_by,
+            cursor=cursor,
             limit=limit,
-            offset=offset,
         )
 
     async def get_book_by_id(

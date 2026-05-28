@@ -5,6 +5,7 @@ from typing import List, Optional
 from pydantic import BaseModel, Field
 
 
+
 class BookStatus(str, Enum):
     available = "available"
     issued = "issued"
@@ -29,8 +30,7 @@ class BookResponse(BaseModel):
     model_config = {"from_attributes": True}
 
 
-class PaginatedBooks(BaseModel):
-    total: int
-    limit: int
-    offset: int
+class CursorPage(BaseModel):
     items: List[BookResponse]
+    next_cursor: Optional[str]
+    limit: int

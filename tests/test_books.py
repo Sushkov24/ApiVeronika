@@ -25,7 +25,7 @@ def make_payload(
 
 
 # ===========================================================================
-# GET /books/
+# GET /books/   — cursor pagination
 # ===========================================================================
 
 class TestGetAllBooks:
@@ -34,58 +34,89 @@ class TestGetAllBooks:
         assert r.status_code == 200
         data = r.json()
         assert data["items"] == []
-        assert data["total"] == 0
+        assert data["next_cursor"] is None
 
     async def test_returns_all_books(self, client: AsyncClient):
         await client.post("/books/", json=make_payload())
         await client.post("/books/", json=make_payload(title="B2"))
         r = await client.get("/books/")
         assert r.status_code == 200
-        assert r.json()["total"] == 2
+        assert len(r.json()["items"]) == 2
 
-    # --- pagination ---
+    async def test_limit_in_response(self, client: AsyncClient):
+        r = await client.get("/books/?limit=5")
+        assert r.json()["limit"] == 5
 
-    async def test_pagination_default_limit(self, client: AsyncClient):
+    async def test_no_next_cursor_when_fewer_items_than_limit(self, client: AsyncClient):
+        for i in range(3):
+            await client.post("/books/", json=make_payload(title=f"Book{i}"))
+        r = await client.get("/books/?limit=10")
+        data = r.json()
+        assert len(data["items"]) == 3
+        assert data["next_cursor"] is None
+
+    async def test_next_cursor_present_when_more_items_exist(self, client: AsyncClient):
         for i in range(5):
             await client.post("/books/", json=make_payload(title=f"Book{i}"))
-        r = await client.get("/books/")
+        r = await client.get("/books/?limit=3")
         data = r.json()
-        assert data["total"] == 5
-        assert len(data["items"]) == 5
-        assert data["limit"] == 10
-        assert data["offset"] == 0
+        assert len(data["items"]) == 3
+        assert data["next_cursor"] is not None
 
-    async def test_pagination_limit(self, client: AsyncClient):
+    async def test_cursor_pagination_second_page(self, client: AsyncClient):
         for i in range(5):
             await client.post("/books/", json=make_payload(title=f"Book{i}"))
-        r = await client.get("/books/?limit=2&offset=0")
-        data = r.json()
-        assert len(data["items"]) == 2
-        assert data["total"] == 5
-        assert data["limit"] == 2
-        assert data["offset"] == 0
+        page1 = (await client.get("/books/?limit=2")).json()
+        assert len(page1["items"]) == 2
+        cursor = page1["next_cursor"]
+        assert cursor is not None
 
-    async def test_pagination_offset(self, client: AsyncClient):
+        page2 = (await client.get(f"/books/?limit=2&cursor={cursor}")).json()
+        assert len(page2["items"]) == 2
+        # no overlap between pages
+        ids1 = {b["id"] for b in page1["items"]}
+        ids2 = {b["id"] for b in page2["items"]}
+        assert ids1.isdisjoint(ids2)
+
+    async def test_cursor_pagination_full_cycle(self, client: AsyncClient):
         for i in range(5):
             await client.post("/books/", json=make_payload(title=f"Book{i}"))
-        r = await client.get("/books/?limit=2&offset=4")
-        data = r.json()
-        assert len(data["items"]) == 1
-        assert data["total"] == 5
 
-    async def test_pagination_offset_beyond_total(self, client: AsyncClient):
-        await client.post("/books/", json=make_payload())
-        r = await client.get("/books/?limit=10&offset=100")
+        all_ids: list = []
+        cursor = None
+        while True:
+            url = f"/books/?limit=2" + (f"&cursor={cursor}" if cursor else "")
+            data = (await client.get(url)).json()
+            all_ids.extend(b["id"] for b in data["items"])
+            cursor = data["next_cursor"]
+            if cursor is None:
+                break
+
+        assert len(all_ids) == 5
+        assert len(set(all_ids)) == 5  # no duplicates
+
+    async def test_last_page_has_no_next_cursor(self, client: AsyncClient):
+        for i in range(4):
+            await client.post("/books/", json=make_payload(title=f"Book{i}"))
+        page1 = (await client.get("/books/?limit=3")).json()
+        assert page1["next_cursor"] is not None
+        page2 = (await client.get(f"/books/?limit=3&cursor={page1['next_cursor']}")).json()
+        assert page2["next_cursor"] is None
+        assert len(page2["items"]) == 1
+
+    async def test_cursor_after_last_item_returns_empty(self, client: AsyncClient):
+        created = (await client.post("/books/", json=make_payload())).json()
+        r = await client.get(f"/books/?limit=10&cursor={created['id']}")
         data = r.json()
         assert data["items"] == []
-        assert data["total"] == 1
+        assert data["next_cursor"] is None
+
+    async def test_invalid_cursor_returns_422(self, client: AsyncClient):
+        r = await client.get("/books/?cursor=not-a-uuid")
+        assert r.status_code == 422
 
     async def test_limit_too_large_returns_422(self, client: AsyncClient):
         r = await client.get("/books/?limit=101")
-        assert r.status_code == 422
-
-    async def test_negative_offset_returns_422(self, client: AsyncClient):
-        r = await client.get("/books/?offset=-1")
         assert r.status_code == 422
 
     async def test_zero_limit_returns_422(self, client: AsyncClient):
@@ -99,7 +130,7 @@ class TestGetAllBooks:
         await client.post("/books/", json=make_payload(title="Issued", status="issued"))
         r = await client.get("/books/?status=available")
         data = r.json()
-        assert data["total"] == 1
+        assert len(data["items"]) == 1
         assert all(b["status"] == "available" for b in data["items"])
 
     async def test_filter_by_status_issued(self, client: AsyncClient):
@@ -107,7 +138,7 @@ class TestGetAllBooks:
         await client.post("/books/", json=make_payload(title="Issued", status="issued"))
         r = await client.get("/books/?status=issued")
         data = r.json()
-        assert data["total"] == 1
+        assert len(data["items"]) == 1
         assert all(b["status"] == "issued" for b in data["items"])
 
     async def test_filter_by_author_case_insensitive(self, client: AsyncClient):
@@ -115,53 +146,31 @@ class TestGetAllBooks:
         await client.post("/books/", json=make_payload(title="B2", author="Author B"))
         r = await client.get("/books/?author=author a")
         data = r.json()
-        assert data["total"] == 1
+        assert len(data["items"]) == 1
         assert data["items"][0]["author"] == "Author A"
 
     async def test_filter_returns_empty_when_no_match(self, client: AsyncClient):
         await client.post("/books/", json=make_payload(author="John"))
         r = await client.get("/books/?author=Nobody")
-        assert r.json()["total"] == 0
+        assert r.json()["items"] == []
 
-    async def test_filter_total_respects_filters(self, client: AsyncClient):
-        for i in range(3):
+    async def test_cursor_pagination_respects_filter(self, client: AsyncClient):
+        for i in range(4):
             await client.post("/books/", json=make_payload(title=f"A{i}", status="available"))
-        for i in range(2):
+        for i in range(3):
             await client.post("/books/", json=make_payload(title=f"I{i}", status="issued"))
-        r = await client.get("/books/?status=available&limit=1")
-        data = r.json()
-        assert data["total"] == 3
-        assert len(data["items"]) == 1
 
-    # --- sorting ---
-
-    async def test_sort_by_title(self, client: AsyncClient):
-        for t in ["Zebra", "Apple", "Mango"]:
-            await client.post("/books/", json=make_payload(title=t))
-        r = await client.get("/books/?sort_by=title")
-        titles = [b["title"] for b in r.json()["items"]]
-        assert titles == sorted(titles, key=str.lower)
-
-    async def test_sort_by_year(self, client: AsyncClient):
-        for i, y in enumerate([2010, 1990, 2005]):
-            await client.post("/books/", json=make_payload(title=f"B{i}", year=y))
-        r = await client.get("/books/?sort_by=year")
-        years = [b["year"] for b in r.json()["items"]]
-        assert years == sorted(years)
-
-    async def test_invalid_sort_by_returns_422(self, client: AsyncClient):
-        r = await client.get("/books/?sort_by=invalid")
-        assert r.status_code == 422
-
-    async def test_filter_and_sort_combined(self, client: AsyncClient):
-        await client.post("/books/", json=make_payload(title="Zebra", author="A", status="available"))
-        await client.post("/books/", json=make_payload(title="Apple", author="A", status="available"))
-        await client.post("/books/", json=make_payload(title="Mango", author="B", status="issued"))
-        r = await client.get("/books/?author=A&sort_by=title")
-        data = r.json()
-        assert data["total"] == 2
-        titles = [b["title"] for b in data["items"]]
-        assert titles == sorted(titles, key=str.lower)
+        all_ids: list = []
+        cursor = None
+        while True:
+            url = f"/books/?status=available&limit=2" + (f"&cursor={cursor}" if cursor else "")
+            data = (await client.get(url)).json()
+            all_ids.extend(b["id"] for b in data["items"])
+            assert all(b["status"] == "available" for b in data["items"])
+            cursor = data["next_cursor"]
+            if cursor is None:
+                break
+        assert len(all_ids) == 4
 
 
 # ===========================================================================

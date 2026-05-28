@@ -1,5 +1,5 @@
 import uuid
-from typing import List, Optional, Tuple
+from typing import List, Optional
 
 from sqlalchemy import delete, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -16,35 +16,23 @@ class BookRepository:
         self,
         status: Optional[BookStatus] = None,
         author: Optional[str] = None,
-        sort_by: Optional[str] = None,
+        cursor: Optional[str] = None,
         limit: int = 10,
-        offset: int = 0,
-    ) -> Tuple[int, List[BookModel]]:
+    ) -> List[BookModel]:
         query = select(BookModel)
-        count_query = select(func.count()).select_from(BookModel)
 
         if status is not None:
             query = query.where(BookModel.status == status.value)
-            count_query = count_query.where(BookModel.status == status.value)
 
         if author is not None:
             query = query.where(func.lower(BookModel.author) == author.lower())
-            count_query = count_query.where(
-                func.lower(BookModel.author) == author.lower()
-            )
 
-        if sort_by == "title":
-            query = query.order_by(BookModel.title)
-        elif sort_by == "year":
-            query = query.order_by(BookModel.year)
+        if cursor is not None:
+            cursor_uuid = uuid.UUID(cursor)
+            query = query.where(BookModel.id > cursor_uuid)
 
-        total_result = await self.session.execute(count_query)
-        total: int = total_result.scalar_one()
-
-        result = await self.session.execute(query.limit(limit).offset(offset))
-        books = list(result.scalars().all())
-
-        return total, books
+        result = await self.session.execute(query.order_by(BookModel.id).limit(limit))
+        return list(result.scalars().all())
 
     async def get_by_id(
         self,
